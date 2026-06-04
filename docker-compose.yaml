@@ -30,9 +30,6 @@ services:
       - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
       - KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1
       - KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1
-      
-      # Memory limits to control hardware usage
-      - KAFKA_HEAP_OPTS="-Xms512M -Xmx512M"
 
       # 12 partitions per topic for equal distribution across 1, 2, 3, 4, 6 or 12 consumers
       - KAFKA_NUM_PARTITIONS=12
@@ -69,9 +66,13 @@ services:
       - CASSANDRA_DC=datacenter1
       - CASSANDRA_ENDPOINT_SNITCH=GossipingPropertyFileSnitch
       
-      # Limiting JVM memory, but not too much to avoid message dropping
-      - MAX_HEAP_SIZE=1024M
-      - HEAP_NEWSIZE=256M
+      # Limiting JVM heap memory, but not too much to avoid message dropping
+      - MAX_HEAP_SIZE=1536M
+      - HEAP_NEWSIZE=384M # 25% of heap for new generation
+    deploy:
+      resources:
+        limits:
+          memory: 3500M # Total memory limit
     volumes:
       - cassandra_data:/var/lib/cassandra
     networks:

@@ -91,7 +91,7 @@ Change the value in `PRODUCER_TARGET_RATE=3500` under the `producer` service to 
 
 Change the value in `KAFKA_NUM_PARTITIONS=12` under the `kafka` service to set the number of partitions of the Kafka consumer group. This number should always be at least the same as the number of consumers if you want them all to be active.
 
-Change the values in `KAFKA_HEAP_OPTS="-Xms512M -Xmx512M"` under the `kafka` service, or the values in `MAX_HEAP_SIZE=1024M`/`HEAP_NEWSIZE=256M` under the `cassandra` service to adjust the memory allocated to each of these containers. The default values are restrictive because my PC (at the time of developing and writing this) only has 8GB.
+Change the values of `MAX_HEAP_SIZE=1536M` and `HEAP_NEWSIZE=384M` under the `cassandra` service to adjust the JVM heap and its young generation size, as well as `deploy.resources.limits.memory: 3500M` to adjust the total memory limit (heap + off-heap). These values are deliberately constrained because the host machine used during development only has 8GB of RAM, requiring a careful balance between Cassandra's heap and off-heap memory allocation.
 
 ## Monitoring
 
