@@ -90,7 +90,7 @@ services:
       cassandra:
         condition: service_healthy
     volumes:
-      - ./infra/cassandra/init.cql:/init.cql
+      - ./infra/cassandra/init.cql:/init.cql:ro,Z
     networks:
       - iot_net
     command: >
