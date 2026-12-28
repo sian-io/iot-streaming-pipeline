@@ -156,7 +156,7 @@ iot-streaming-pipeline/
 
 - [x] **Task 1 — Repository Documentation Structure (`docs/`)**: Add `docs/AGENTS.md`, `docs/PLAN.md`, and 3 `Proposed` ADRs mirroring `sales-data-pipeline`.
 - [x] **Task 2 — Cassandra Schema Evolution (`infra/cassandra/init.cql`)**: Add `location TEXT` (table + `ALTER TABLE ... ADD IF NOT EXISTS`) and `sensor_metrics_1s` with 24h TTL.
-- [ ] **Task 3 — Deterministic Location & Realistic Sensor Simulation (`producer`)**: Add `app/sensor_simulation.py`, update `app/iot_producer.py` (`key=sensor_id`, precomputed fleet) and `app/Dockerfile`, with unit tests in `tests/test_producer.py`.
+- [x] **Task 3 — Deterministic Location & Realistic Sensor Simulation (`producer`)**: Add `app/sensor_simulation.py`, update `app/iot_producer.py` (`key=sensor_id`, precomputed fleet) and `app/Dockerfile`, with unit tests in `tests/test_producer.py`.
 - [ ] **Task 4 — Consumer `location` Persistence & 1s Rollup Buffer (`consumer`)**: Add `app/metrics_rollup.py`, update `app/iot_consumer.py` (unique `consumer_id`, `"unknown"` fallback, idle & shutdown flushes) and `app/Dockerfile`, with unit tests in `tests/test_consumer.py`.
 - [ ] **Task 5 — Real-Time Operational Streamlit Dashboard (`dashboard/`)**: Build `dashboard/metrics_service.py`, `dashboard/app.py`, `dashboard/requirements.txt`, `dashboard/Dockerfile`, and unit tests in `tests/test_dashboard.py`.
 - [ ] **Task 6 — Docker Compose Orchestration (`docker-compose.yaml`)**: Add `dashboard` service (`:8501`) and parameterize `PRODUCER_TARGET_RATE=${PRODUCER_TARGET_RATE:-3500}` while keeping Cassandra memory limits untouched.

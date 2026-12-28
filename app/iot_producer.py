@@ -5,6 +5,11 @@ import uuid
 import os
 from confluent_kafka import Producer
 
+try:
+    from app.sensor_simulation import derive_sensor_attributes, generate_sensor_reading
+except ModuleNotFoundError:
+    from sensor_simulation import derive_sensor_attributes, generate_sensor_reading
+
 KAFKA_BOOTSTRAP = os.getenv('KAFKA_BOOTSTRAP_SERVERS', 'localhost:9092')
 
 # Kafka Producer configuration
@@ -16,36 +21,10 @@ CFG = {
 }
 
 TOPIC_NAME = 'iot_sensor_data'
-SENSOR_TYPES = ['temperature', 'humidity', 'voltage', 'pressure']
 
 def delivery_report(err, msg):
     if err is not None:
         print(f'Failed to deliver message: {err}')
-
-def generate_sensor_reading(sensor_id):
-    # Determine the sensor type based on ID
-    # hash(sensor_id) returns a unique consistent integer for the string
-    # % len(SENSOR_TYPES) ensures that the result is 0, 1, 2 or 3
-    type_index = hash(sensor_id) % len(SENSOR_TYPES)
-    sensor_type = SENSOR_TYPES[type_index]
-
-    if sensor_type == 'temperature':
-        reading = round(random.uniform(20.0, 45.0), 2) # °Celsius
-    elif sensor_type == 'humidity':
-        reading = round(random.uniform(30.0, 90.0), 2) # % Relative Humidity
-    elif sensor_type == 'voltage':
-        reading = round(random.uniform(11.5, 12.5), 2) # Volts
-    elif sensor_type == 'pressure':
-        reading = round(random.uniform(33775.0, 253313.0), 2) # Pascals
-
-    data = {
-        'sensor_id': sensor_id,
-        'reading_time': int(time.time() * 1000), # milliseconds
-        'type': sensor_type,
-        'reading': reading
-    }
-
-    return data
 
 def main():
     producer = Producer(CFG)
@@ -54,8 +33,11 @@ def main():
     target_msg_rate = int(os.getenv('PRODUCER_TARGET_RATE', '3500'))
     sleep_time = 1.0 / target_msg_rate if target_msg_rate > 0 else 0
 
-    # Simulating 1000 different sensors
-    sensor_ids = [str(uuid.uuid4()) for _ in range(1000)]
+    # Simulating 1000 different sensors with deterministic (type, location) attributes
+    sensors = [
+        (sensor_id, *derive_sensor_attributes(sensor_id))
+        for sensor_id in (str(uuid.uuid4()) for _ in range(1000))
+    ]
 
     print(f'Initiating data production at {target_msg_rate} messages per second...')
     try:
@@ -64,13 +46,18 @@ def main():
 
         while True:
             # Randomly select a sensor and generate its reading
-            sensor_id = random.choice(sensor_ids)
-            data = generate_sensor_reading(sensor_id)
+            sensor_id, sensor_type, location = random.choice(sensors)
+            data = generate_sensor_reading(
+                sensor_id,
+                sensor_type=sensor_type,
+                location=location,
+            )
 
             payload = json.dumps(data).encode('utf-8')
             
             producer.produce(
                 TOPIC_NAME,
+                key=sensor_id.encode('utf-8'),
                 value=payload,
                 callback=delivery_report
             )
