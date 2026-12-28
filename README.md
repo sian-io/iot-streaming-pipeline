@@ -1,5 +1,7 @@
 # IoT Real-Time Data Streaming Pipeline
 
+[![CI](https://github.com/sian-io/iot-streaming-pipeline/actions/workflows/ci.yaml/badge.svg)](https://github.com/sian-io/iot-streaming-pipeline/actions/workflows/ci.yaml)
+
 High-throughput IoT telemetry pipeline built with **Apache Kafka (KRaft)**, **Apache Cassandra 4.1**, **Python 3.11**, and **Streamlit**. Simulated sensors publish realistic readings across four metric types and four locations into a 12-partition Kafka topic. Horizontally scalable Python consumers persist raw rows to `sensor_readings` and maintain conflict-free 1-second cumulative rollups in `sensor_metrics_1s`, powering a decoupled real-time operational dashboard (`:8501`).
 
 ## System Architecture
@@ -178,7 +180,7 @@ docker compose up -d --build --scale consumer=3
 | [002](docs/adr/002-deterministic-location-and-realistic-sensor-simulation.md) | Deterministic Location Dimension and Realistic Sensor Simulation | Accepted |
 | [003](docs/adr/003-decoupled-streamlit-operational-dashboard.md) | Decoupled Streamlit Operational Dashboard | Accepted |
 
-## Local Testing
+## Testing & CI
 
 Unit tests depend only on the Python standard library and run cleanly with either `unittest` or `pytest`:
 
@@ -197,3 +199,11 @@ Test suites:
 - `tests/test_producer.py` — deterministic independent `(type, location)` hashing, payload schema, bounds, baselines, and time variation
 - `tests/test_consumer.py` — 1-second/1-hour bucketing, cumulative late-message updates, bucket eviction/cap, and legacy payload fallback
 - `tests/test_dashboard.py` — hour-boundary partition queries, naive-UTC normalization, weighted multi-consumer aggregation, and empty-state safety
+
+### CI & Branch Protection
+
+[`.github/workflows/ci.yaml`](.github/workflows/ci.yaml) runs on pushes and pull requests to `main`:
+- **`unit-tests`**: runs `pytest` on Python 3.11.
+- **`infra-integration`**: boots the Docker Compose stack with `consumer=2`, verifies service health, asserts live ingestion, multi-consumer rollups, location filtering, and `init.cql` idempotency.
+
+`main` is protected by a GitHub branch ruleset requiring pull requests, blocking force pushes, and enforcing `unit-tests`, `infra-integration`, and **GitGuardian Security Checks** before merge.
