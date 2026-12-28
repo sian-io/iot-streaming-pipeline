@@ -1,108 +1,199 @@
 # IoT Real-Time Data Streaming Pipeline
 
-A high-throughput data engineering pipeline designed to ingest, process, and store simulated IoT sensor telemetry in real-time. This project demonstrates a decoupled, fault-tolerant architecture using **Apache Kafka** for event streaming and **Apache Cassandra** for write-heavy storage.
+High-throughput IoT telemetry pipeline built with **Apache Kafka (KRaft)**, **Apache Cassandra 4.1**, **Python 3.11**, and **Streamlit**. Simulated sensors publish realistic readings across four metric types and four locations into a 12-partition Kafka topic. Horizontally scalable Python consumers persist raw rows to `sensor_readings` and maintain conflict-free 1-second cumulative rollups in `sensor_metrics_1s`, powering a decoupled real-time operational dashboard (`:8501`).
 
-## Architecture Overview
+## System Architecture
 
-The system simulates a real-world IoT environment where thousands of sensors emit data simultaneously. The pipeline handles data ingestion, buffering, processing, and persistence.
+```mermaid
+flowchart LR
+    PR["Producer (app/iot_producer.py)<br/>SHA-256 (type, location)<br/>Realistic signal simulation"]
+    KF["Apache Kafka (KRaft, :9092/:9094)<br/>Topic: iot_sensor_data<br/>12 partitions, key=sensor_id"]
+    UI["Kafka UI (:8080)"]
+    CO["Scaled Consumers (consumer=N)<br/>app/iot_consumer.py<br/>1s cumulative rollup buffer"]
+    subgraph CS["Apache Cassandra 4.1 (iot_data, :9042)"]
+        RAW["sensor_readings<br/>PK: ((sensor_id), reading_time)<br/>Raw telemetry + location"]
+        ROL["sensor_metrics_1s<br/>PK: ((type, hour_bucket),<br/>bucket_ts, location, consumer_id)<br/>TTL: 86400s"]
+    end
+    DB["Streamlit Dashboard (:8501)<br/>@st.fragment auto-refresh (2s)<br/>Rollup-only queries"]
 
-- Producer: Python script generating synthetic sensor data (temperature and humidity) with configurable throughput.
+    PR -->|"JSON + key=sensor_id"| KF
+    KF --> UI
+    KF -->|"Consumer group:<br/>iot_data_consumers"| CO
+    CO -->|"async raw inserts"| RAW
+    CO -->|"periodic 1s rollup upserts"| ROL
+    ROL -->|"5-min weighted aggregation"| DB
+```
 
-- Message Broker: Apache Kafka (single node for dev) handling the data stream.
+- **Producer** (`app/iot_producer.py`, `app/sensor_simulation.py`): Simulates 1,000 sensors generating `temperature`, `humidity`, `voltage`, and `pressure` readings across four locations (`plant-north`, `plant-south`, `warehouse-east`, `datacenter-west`) with configurable throughput, per-location baselines, smooth periodic drift, staggered transient spikes/sags, and Gaussian noise.
+- **Message Broker**: Single-node Apache Kafka running in KRaft mode with 12 partitions for balanced consumer group scaling.
+- **Consumers** (`app/iot_consumer.py`, `app/metrics_rollup.py`): Python consumer group persisting raw telemetry to Cassandra and flushing conflict-free 1-second cumulative rollups per `consumer_id`.
+- **Storage**: Apache Cassandra 4.1 storing raw time-series rows in `sensor_readings` and query-driven 1-second rollups (24-hour TTL) in `sensor_metrics_1s`.
+- **Dashboard** (`dashboard/`): Standalone Streamlit service displaying rolling 5-minute operational KPIs, ingestion freshness, and a 2×2 Altair time-series grid (`avg` line + `min`–`max` band) filterable by `location`.
 
-- Processing: Python Consumers operating within a Consumer Group to ensure parallel processing and message ordering guarantees per partition.
+## Data Model (`iot_data` keyspace)
 
-- Storage: Apache Cassandra, selected for its high write availability and linear scalability (AP system, per CAP Theorem).
+```mermaid
+erDiagram
+    sensor_readings {
+        uuid sensor_id PK
+        timestamp reading_time CK
+        text type
+        text location
+        float reading
+    }
+    sensor_metrics_1s {
+        text type PK
+        timestamp hour_bucket PK
+        timestamp bucket_ts CK
+        text location CK
+        text consumer_id CK
+        double reading_sum
+        bigint reading_count
+        float reading_min
+        float reading_max
+    }
+```
 
-- Infrastructure: Fully containerized environment using Docker Compose.
+### Deterministic Sensor Attributes
+
+Each `sensor_id` is hashed with SHA-256 (`app/sensor_simulation.py`). Separate digest bytes derive `type` (`digest[0] % 4`) and `location` (`digest[1] % 4`), ensuring reproducible, statistically independent coverage across all 16 `(type, location)` pairs without an external metadata lookup table.
+
+### Schema Migration & Rollups
+
+`infra/cassandra/init.cql` is idempotent on both fresh and pre-existing `cassandra_data` volumes:
+- Adds `location TEXT` to `sensor_readings` using Cassandra 4.1's `ALTER TABLE ... ADD IF NOT EXISTS`.
+- Creates `sensor_metrics_1s` with `default_time_to_live = 86400` (24 hours). Including `consumer_id` in the clustering key isolates writes when scaling consumers horizontally.
 
 ## Project Structure
 
-```
+```text
+├── .github
+│   └── workflows
+│       └── ci.yaml
 ├── app
+│   ├── __init__.py
 │   ├── Dockerfile
 │   ├── iot_consumer.py
 │   ├── iot_producer.py
+│   ├── metrics_rollup.py
+│   ├── requirements.txt
+│   └── sensor_simulation.py
+├── dashboard
+│   ├── __init__.py
+│   ├── app.py
+│   ├── Dockerfile
+│   ├── metrics_service.py
 │   └── requirements.txt
+├── docs
+│   ├── adr
+│   │   ├── 001-cassandra-rollup-table-for-realtime-dashboard.md
+│   │   ├── 002-deterministic-location-and-realistic-sensor-simulation.md
+│   │   └── 003-decoupled-streamlit-operational-dashboard.md
+│   ├── AGENTS.md
+│   └── PLAN.md
 ├── infra
 │   └── cassandra
 │       └── init.cql
+├── tests
+│   ├── __init__.py
+│   ├── test_consumer.py
+│   ├── test_dashboard.py
+│   └── test_producer.py
 ├── docker-compose.yaml
 ├── LICENSE
+├── pytest.ini
 └── README.md
 ```
 
-## Data Model
-
-As evident in `./infra/cassandra/init.cql`, the table `sensor_readings` contains the following columns:
-
-- `sensor_id` (UUID, Partition Key): Unique identifier for each sensor device
-- `reading_time` (TIMESTAMP, Clustering Key): UTC timestamp of when the reading was recorded
-- `type` (TEXT): Classification of the sensor ("temperature", "humidity", "pressure", "voltage")
-- `reading` (FLOAT): The actual sensor measurement value
-
-**Sensor Type Hash Logic**: The `sensor_type` is deterministically assigned based on the `sensor_id` using a hash function. Each sensor ID is hashed to consistently map to one of the predefined sensor types. This ensures that:
-- A given sensor ID always produces the same sensor type
-- The hash distributes sensor types evenly across the fleet
-- No explicit type mapping database is needed; the type is derived on-the-fly from the ID
-
-Of course, this only makes sense in this simulated environment, since, in a real application, each sensor would have a predetermined type and there would be no unified "producer" script.
-
 ## Engineering Decisions & Optimizations
 
-This project implements a few data engineering patterns:
-
-- Optimized Partitioning Strategy: The Kafka topic iot_sensor_data is configured with 12 partitions. This number was mathematically chosen as a highly composite number, allowing for perfect load balancing across 1, 2, 3, 4, or 6 consumer instances without skewed distribution.
-
-- Backpressure Handling: The Producer includes a dynamic throttling mechanism (configurable via environment variables) to simulate different load scenarios and test the consumers' ability to catch up (check **Configuration** section).
+- **Optimized Partitioning Strategy**: The `iot_sensor_data` topic uses 12 partitions (divisible by 1, 2, 3, 4, 6, and 12) and keys messages by `sensor_id` for per-sensor ordering and even rebalancing.
+- **Query-Driven Rollups**: Instead of scanning `sensor_readings` with `ALLOW FILTERING`, the dashboard reads only pre-aggregated 1-second buckets from `sensor_metrics_1s`, computing exact weighted averages across consumers.
+- **Late-Message Safety**: Each consumer retains recently flushed clean buckets in memory for 10 seconds so stragglers emit updated cumulative totals rather than overwriting prior counts.
+- **Backpressure Handling**: Producer throughput is dynamically configurable via `PRODUCER_TARGET_RATE`.
 
 ## Prerequisites
 
 - Docker & Docker Compose
+- Python 3.11+ (optional, for running unit tests locally)
 
-## Getting started
+## Getting Started
 
 1. **Clone the repository**
-    ```sh
-    git clone https://github.com/sian-io/iot-streaming-pipeline.git
-    ```
+   ```sh
+   git clone https://github.com/sian-io/iot-streaming-pipeline.git
+   ```
 
-2. **Start the pipeline**
-    (run in the project root):
-    ```sh
-    docker compose up
-    ```
+2. **Start the pipeline and dashboard**
+   ```sh
+   docker compose up -d --build
+   ```
 
-3. **Verify Data Ingestion**
-    - **Kafka UI**: [http://localhost:8080](http://localhost:8080)
-    - **Cassandra**: Host: `localhost`, port: `9042`, user (if needed): `cassandra`, password (if needed): `cassandra`
+3. **Open services**
+
+| Service | URL / Connection | Notes |
+|---|---|---|
+| Streamlit Dashboard | `http://localhost:8501` | Rolling 5-minute KPIs and 2×2 time-series charts with `location` filter and auto-refresh |
+| Kafka UI | `http://localhost:8080` | Topic lag, partitions, and broker status |
+| Cassandra | `localhost:9042` | Keyspace `iot_data`, tables `sensor_readings` and `sensor_metrics_1s` |
 
 ## Scalability
 
-To demonstrate the system's horizontal scalability, you can increase the number of consumers on the fly with the `--scale` flag. The Kafka Consumer Group will automatically rebalance the partitions among the new instances.
+Scale consumers horizontally with `--scale`. The Kafka consumer group automatically rebalances partitions across active instances, and each replica writes rollups under its own unique `consumer_id`:
 
-For example, running `docker compose up --scale consumer=3` will create 3 containers that will each run `iot_consumer.py` to poll the `iot_sensor_data` topic and insert data into Cassandra with all of their combined processing power.
+```sh
+docker compose up -d --build --scale consumer=3
+```
 
 ## Configuration
 
-You can adjust certain environment variables in docker-compose.yaml to your needs:
-
-Change the value in `PRODUCER_TARGET_RATE=3500` under the `producer` service to set the number of messages sent per second by the producer. (Change the number of consumers to account for this!)
-
-Change the value in `KAFKA_NUM_PARTITIONS=12` under the `kafka` service to set the number of partitions of the Kafka consumer group. This number should always be at least the same as the number of consumers if you want them all to be active.
-
-Change the values of `MAX_HEAP_SIZE=1536M` and `HEAP_NEWSIZE=384M` under the `cassandra` service to adjust the JVM heap and its young generation size, as well as `deploy.resources.limits.memory: 3500M` to adjust the total memory limit (heap + off-heap). These values are deliberately constrained because the host machine used during development only has 8GB of RAM, requiring a careful balance between Cassandra's heap and off-heap memory allocation.
+| Variable | Service | Default | Description |
+|---|---|---|---|
+| `PRODUCER_TARGET_RATE` | `producer` | `3500` | Target messages sent per second (overridable via host env var) |
+| `KAFKA_NUM_PARTITIONS` | `kafka` | `12` | Topic partition count (keep `>=` consumer replicas to utilize all instances) |
+| `MAX_HEAP_SIZE` / `HEAP_NEWSIZE` | `cassandra` | `1536M` / `384M` | Cassandra JVM heap and young generation sizing (`deploy.resources.limits.memory: 3500M`) |
+| `ROLLUP_FLUSH_INTERVAL_SECONDS` | `consumer` | `1.0` | Interval between cumulative 1-second rollup flushes to `sensor_metrics_1s` |
+| `DASHBOARD_WINDOW_MINUTES` | `dashboard` | `5` | Rolling lookback window queried by the Streamlit dashboard |
+| `DASHBOARD_REFRESH_SECONDS` | `dashboard` | `2` | Auto-refresh cadence for the live Streamlit fragment |
 
 ## Monitoring
 
-Kafka UI: Access at http://localhost:8080 to view Topic Lag and Broker status.
+- **Operational Dashboard**: `http://localhost:8501` (ingestion rate, data freshness, per-metric weighted avg and min–max trends).
+- **Kafka UI**: `http://localhost:8080` (consumer lag and broker status).
+- **Container Resource Usage**: `docker stats`
+- **Consumer Logs**: `docker compose logs -f consumer`
+- **Cassandra CQL Shell**:
+  ```sh
+  docker exec -it cassandra cqlsh
+  USE iot_data;
+  SELECT * FROM sensor_readings LIMIT 20;
+  SELECT * FROM sensor_metrics_1s LIMIT 20;
+  ```
 
-Containers' resource usage and load distribution: Use the command `docker stats`
+## Architecture Decision Records (ADRs)
 
-Logs: Monitor the ingestion rate via `docker compose logs -f consumer`
+| ADR | Title | Status |
+|---|---|---|
+| [001](docs/adr/001-cassandra-rollup-table-for-realtime-dashboard.md) | Cassandra 1-Second Rollup Table for Real-Time Dashboard | Accepted |
+| [002](docs/adr/002-deterministic-location-and-realistic-sensor-simulation.md) | Deterministic Location Dimension and Realistic Sensor Simulation | Accepted |
+| [003](docs/adr/003-decoupled-streamlit-operational-dashboard.md) | Decoupled Streamlit Operational Dashboard | Accepted |
 
-Cassandra: Check the data that has been inserted by:
-1. running `docker exec -it cassandra cqlsh`
-2. connecting to the keyspace with `USE iot_data;`
-3. then querying the `sensor_readings` table, e.g. `SELECT * FROM sensor_readings LIMIT 100;`
-4. to exit the cqlsh CLI, run `quit`
+## Local Testing
+
+Unit tests depend only on the Python standard library and run cleanly with either `unittest` or `pytest`:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+Or with `pytest`:
+
+```sh
+pip install pytest
+python -m pytest -v
+```
+
+Test suites:
+- `tests/test_producer.py` — deterministic independent `(type, location)` hashing, payload schema, bounds, baselines, and time variation
+- `tests/test_consumer.py` — 1-second/1-hour bucketing, cumulative late-message updates, bucket eviction/cap, and legacy payload fallback
+- `tests/test_dashboard.py` — hour-boundary partition queries, naive-UTC normalization, weighted multi-consumer aggregation, and empty-state safety

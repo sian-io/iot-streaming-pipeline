@@ -1,0 +1,169 @@
+name: IoT Streaming Pipeline CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest
+
+      - name: Run unit tests
+        run: python -m pytest -v
+
+  infra-integration:
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Start pipeline with scaled consumers and dashboard
+        run: PRODUCER_TARGET_RATE=200 docker compose up -d --build --scale consumer=2
+
+      - name: Wait for services health
+        run: |
+          echo "Waiting for Kafka health status..."
+          for i in $(seq 1 30); do
+            STATUS=$(docker inspect --format='{{.State.Health.Status}}' kafka)
+            if [ "$STATUS" = "healthy" ]; then
+              echo "Kafka is healthy!"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "Kafka failed to become healthy."
+              docker compose logs kafka
+              exit 1
+            fi
+            sleep 3
+          done
+
+          echo "Waiting for Cassandra health status..."
+          for i in $(seq 1 40); do
+            STATUS=$(docker inspect --format='{{.State.Health.Status}}' cassandra)
+            if [ "$STATUS" = "healthy" ]; then
+              echo "Cassandra is healthy!"
+              break
+            fi
+            if [ "$i" -eq 40 ]; then
+              echo "Cassandra failed to become healthy."
+              docker compose logs cassandra
+              exit 1
+            fi
+            sleep 3
+          done
+
+          echo "Waiting for init-cassandra completion..."
+          INIT_ID=$(docker compose ps -a -q init-cassandra)
+          for i in $(seq 1 20); do
+            INIT_STATUS=$(docker inspect --format='{{.State.Status}}' "$INIT_ID")
+            if [ "$INIT_STATUS" = "exited" ]; then
+              INIT_EXIT=$(docker inspect --format='{{.State.ExitCode}}' "$INIT_ID")
+              echo "init-cassandra exited with code $INIT_EXIT"
+              test "$INIT_EXIT" -eq 0
+              break
+            fi
+            if [ "$i" -eq 20 ]; then
+              echo "init-cassandra did not complete in time."
+              docker compose logs init-cassandra
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "Waiting for Streamlit /_stcore/health..."
+          for i in $(seq 1 20); do
+            if curl -sf http://localhost:8501/_stcore/health >/dev/null; then
+              echo "Streamlit dashboard is healthy!"
+              break
+            fi
+            if [ "$i" -eq 20 ]; then
+              echo "Streamlit dashboard failed health check."
+              docker compose logs dashboard
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Verify live ingestion, multi-consumer rollups, and location filtering
+        run: |
+          for i in $(seq 1 15); do
+            if docker compose exec -T dashboard python -c "
+          from cassandra.cluster import Cluster
+          from dashboard.metrics_service import (
+              ALL_LOCATIONS_LABEL,
+              SELECT_METRICS_1S_CQL,
+              SENSOR_TYPES,
+              aggregate_metrics,
+              compute_hour_buckets,
+              fetch_window_rows,
+          )
+          from datetime import datetime, timedelta, timezone
+
+          cluster = Cluster(['cassandra'])
+          session = cluster.connect('iot_data')
+          try:
+              raw_rows = list(session.execute('SELECT location FROM sensor_readings LIMIT 50'))
+              assert raw_rows, 'sensor_readings has no rows yet'
+              assert any(r.location for r in raw_rows), 'sensor_readings has no non-null location'
+
+              now_utc = datetime.now(timezone.utc)
+              hour_buckets = compute_hour_buckets(now_utc - timedelta(minutes=5), now_utc)
+              consumer_ids = set()
+              for stype in SENSOR_TYPES:
+                  for hb in hour_buckets:
+                      for row in session.execute(
+                          'SELECT consumer_id FROM sensor_metrics_1s WHERE type = %s AND hour_bucket = %s',
+                          (stype, hb),
+                      ):
+                          consumer_ids.add(row.consumer_id)
+              assert len(consumer_ids) >= 2, f'expected >=2 distinct consumer_ids, got {consumer_ids}'
+
+              prepared = session.prepare(SELECT_METRICS_1S_CQL)
+              rows = fetch_window_rows(session, prepared, sensor_types=SENSOR_TYPES, window_minutes=5, now_utc=now_utc)
+              snap_all = aggregate_metrics(rows, selected_location=ALL_LOCATIONS_LABEL, window_seconds=300, now_utc=now_utc)
+              assert snap_all.total_readings > 0, 'total_readings must be > 0'
+              for stype in SENSOR_TYPES:
+                  assert snap_all.per_type_kpis[stype].avg is not None, f'missing avg for {stype}'
+
+              sample_loc = next(r['location'] for r in rows)
+              snap_loc = aggregate_metrics(rows, selected_location=sample_loc, window_seconds=300, now_utc=now_utc)
+              assert 0 < snap_loc.total_readings < snap_all.total_readings, (
+                  f'expected 0 < {snap_loc.total_readings} < {snap_all.total_readings} for {sample_loc}'
+              )
+              print(f'OK: consumers={len(consumer_ids)} total={snap_all.total_readings} {sample_loc}={snap_loc.total_readings}')
+          finally:
+              cluster.shutdown()
+          "; then
+              echo "E2E assertions passed!"
+              break
+            fi
+            if [ "$i" -eq 15 ]; then
+              echo "E2E assertions failed after 15 attempts."
+              docker compose logs producer consumer dashboard
+              exit 1
+            fi
+            sleep 3
+          done
+
+      - name: Verify init.cql idempotency on existing volume
+        run: docker compose run --rm init-cassandra
+
+      - name: Shutdown containers
+        if: always()
+        run: docker compose down -v
