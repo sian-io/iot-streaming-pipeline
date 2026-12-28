@@ -160,7 +160,7 @@ iot-streaming-pipeline/
 - [x] **Task 4 — Consumer `location` Persistence & 1s Rollup Buffer (`consumer`)**: Add `app/metrics_rollup.py`, update `app/iot_consumer.py` (unique `consumer_id`, `"unknown"` fallback, idle & shutdown flushes) and `app/Dockerfile`, with unit tests in `tests/test_consumer.py`.
 - [x] **Task 5 — Real-Time Operational Streamlit Dashboard (`dashboard/`)**: Build `dashboard/metrics_service.py`, `dashboard/app.py`, `dashboard/requirements.txt`, `dashboard/Dockerfile`, and unit tests in `tests/test_dashboard.py`.
 - [x] **Task 6 — Docker Compose Orchestration (`docker-compose.yaml`)**: Add `dashboard` service (`:8501`) and parameterize `PRODUCER_TARGET_RATE=${PRODUCER_TARGET_RATE:-3500}` while keeping Cassandra memory limits untouched.
-- [ ] **Task 7 — GitHub Actions CI & Portfolio README**: Add `pytest.ini`, `.github/workflows/ci.yaml`, and update `README.md` (remove 8 GB RAM note, fix sensor list, add diagrams/ADRs/dashboard/testing docs).
+- [x] **Task 7 — GitHub Actions CI & Portfolio README**: Add `pytest.ini`, `.github/workflows/ci.yaml`, and update `README.md` (remove 8 GB RAM note, fix sensor list, add diagrams/ADRs/dashboard/testing docs).
 - [ ] **Task 8 — E2E Clean-Volume Verification & ADR Acceptance**: Run unit tests, live `--scale consumer=2` Docker Compose E2E checks, `init.cql` idempotency re-run, and promote ADRs `001`–`003` to `Accepted`.
 
 ---
