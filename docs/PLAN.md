@@ -161,7 +161,7 @@ iot-streaming-pipeline/
 - [x] **Task 5 — Real-Time Operational Streamlit Dashboard (`dashboard/`)**: Build `dashboard/metrics_service.py`, `dashboard/app.py`, `dashboard/requirements.txt`, `dashboard/Dockerfile`, and unit tests in `tests/test_dashboard.py`.
 - [x] **Task 6 — Docker Compose Orchestration (`docker-compose.yaml`)**: Add `dashboard` service (`:8501`) and parameterize `PRODUCER_TARGET_RATE=${PRODUCER_TARGET_RATE:-3500}` while keeping Cassandra memory limits untouched.
 - [x] **Task 7 — GitHub Actions CI & Portfolio README**: Add `pytest.ini`, `.github/workflows/ci.yaml`, and update `README.md` (remove 8 GB RAM note, fix sensor list, add diagrams/ADRs/dashboard/testing docs).
-- [ ] **Task 8 — E2E Clean-Volume Verification & ADR Acceptance**: Run unit tests, live `--scale consumer=2` Docker Compose E2E checks, `init.cql` idempotency re-run, and promote ADRs `001`–`003` to `Accepted`.
+- [x] **Task 8 — E2E Clean-Volume Verification & ADR Acceptance**: Run unit tests, live `--scale consumer=2` Docker Compose E2E checks, `init.cql` idempotency re-run, and promote ADRs `001`–`003` to `Accepted`.
 
 ---
 

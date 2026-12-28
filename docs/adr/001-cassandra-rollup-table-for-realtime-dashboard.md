@@ -1,6 +1,6 @@
 ## ADR 001: Cassandra 1-Second Rollup Table for Real-Time Dashboard
 
-* **Status:** Proposed
+* **Status:** Accepted
 * **Date:** 2026-12-27
 
 ### Context

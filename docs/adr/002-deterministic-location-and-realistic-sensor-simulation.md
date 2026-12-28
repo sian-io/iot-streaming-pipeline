@@ -1,6 +1,6 @@
 ## ADR 002: Deterministic Location Dimension and Realistic Sensor Simulation
 
-* **Status:** Proposed
+* **Status:** Accepted
 * **Date:** 2026-12-27
 
 ### Context

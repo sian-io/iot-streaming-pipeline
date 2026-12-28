@@ -9,7 +9,7 @@
 
 Each ADR captures a single significant architectural choice. Once marked **Accepted**, an ADR is immutable; if requirements change, a new ADR must be created to supersede it.
 
-> **Note:** ADRs `001`–`003` are currently **Proposed** and will be promoted to **Accepted** after E2E verification.
+> **Note:** ADRs `001`–`003` are now **Accepted**.
 
 ## Current implementation plan
 

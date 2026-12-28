@@ -1,6 +1,6 @@
 ## ADR 003: Decoupled Streamlit Operational Dashboard
 
-* **Status:** Proposed
+* **Status:** Accepted
 * **Date:** 2026-12-27
 
 ### Context
