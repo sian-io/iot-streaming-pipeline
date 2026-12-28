@@ -105,7 +105,7 @@ services:
       - iot_net
     environment:
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9094
-      - PRODUCER_TARGET_RATE=3500  # Target messages per second
+      - PRODUCER_TARGET_RATE=${PRODUCER_TARGET_RATE:-3500}  # Target messages per second
       - PYTHONUNBUFFERED=1
     depends_on:
       kafka:
@@ -130,6 +130,25 @@ services:
       init-cassandra:
         condition: service_completed_successfully
     command: python iot_consumer.py
+    restart: on-failure
+
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: dashboard
+    ports:
+      - "8501:8501"
+    networks:
+      - iot_net
+    environment:
+      - CASSANDRA_HOST=cassandra
+      - DASHBOARD_WINDOW_MINUTES=5
+      - DASHBOARD_REFRESH_SECONDS=2
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      init-cassandra:
+        condition: service_completed_successfully
     restart: on-failure
 
 networks:
