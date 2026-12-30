@@ -4,6 +4,10 @@
 
 High-throughput IoT telemetry pipeline built with **Apache Kafka (KRaft)**, **Apache Cassandra 4.1**, **Python 3.11**, and **Streamlit**. Simulated sensors publish realistic readings across four metric types and four locations into a 12-partition Kafka topic. Horizontally scalable Python consumers persist raw rows to `sensor_readings` and maintain conflict-free 1-second cumulative rollups in `sensor_metrics_1s`, powering a decoupled real-time operational dashboard (`:8501`).
 
+## Operational Dashboard
+
+![IoT Real-Time Operational Dashboard](docs/assets/dashboard-demo.gif)
+
 ## System Architecture
 
 ```mermaid
@@ -91,6 +95,8 @@ Each `sensor_id` is hashed with SHA-256 (`app/sensor_simulation.py`). Separate d
 │   │   ├── 001-cassandra-rollup-table-for-realtime-dashboard.md
 │   │   ├── 002-deterministic-location-and-realistic-sensor-simulation.md
 │   │   └── 003-decoupled-streamlit-operational-dashboard.md
+│   ├── assets
+│   │   └── dashboard-demo.gif
 │   ├── AGENTS.md
 │   └── PLAN.md
 ├── infra
